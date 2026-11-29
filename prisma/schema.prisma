@@ -8,16 +8,16 @@ datasource db {
 }
 
 model User {
-  id          String   @id @default(cuid())
-  personal_id String   @unique
-  username    String
-  password    String
-  role        String   @default("user")
-  group       String?
-  created_at  DateTime @default(now())
-
-  progress             Progress[]
+  id                   String                @id @default(cuid())
+  personal_id          String                @unique
+  username             String
+  password             String
+  role                 String                @default("user")
+  group                String?
+  created_at           DateTime              @default(now())
   event_logs           EventLog[]
+  ItemSubmission       ItemSubmission[]
+  progress             Progress[]
   responses            QuestionResponse[]
   sub_responses        SubQuestionResponse[]
 }
@@ -28,40 +28,37 @@ model Unit {
   description String    @default("")
   order       Int
   created_at  DateTime  @default(now())
-
   contents    Content[]
 }
 
 model Content {
-  id              String   @id @default(cuid())
+  id              String           @id @default(cuid())
   unit_id         String
   title           String
-  description     String   @default("")
+  description     String           @default("")
   order           Int
-  lock_conditions String[] @default([])
-  created_at      DateTime @default(now())
-
-  unit        Unit            @relation(fields: [unit_id], references: [id], onDelete: Cascade)
-  items       ContentItem[]
-  progress    Progress[]
-  event_logs  EventLog[]
-  questions   Question[]
+  lock_conditions String[]         @default([])
+  created_at      DateTime         @default(now())
+  unit            Unit             @relation(fields: [unit_id], references: [id], onDelete: Cascade)
+  items           ContentItem[]
+  event_logs      EventLog[]
+  ItemSubmission  ItemSubmission[]
+  progress        Progress[]
+  questions       Question[]
 }
 
 model ContentItem {
-  id                   String   @id @default(cuid())
-  content_id           String
-  type                 String
-  label                String
-  file_path            String?
-  url                  String?
-  order                Int      @default(0)
-  unlock_after_item_id String?
-  question_id          String?
-  created_at           DateTime @default(now())
-
-  content    Content  @relation(fields: [content_id], references: [id], onDelete: Cascade)
-  event_logs EventLog[]
+  id             String           @id @default(cuid())
+  content_id     String
+  type           String
+  label          String
+  file_path      String?
+  url            String?
+  order          Int              @default(0)
+  created_at     DateTime         @default(now())
+  content        Content          @relation(fields: [content_id], references: [id], onDelete: Cascade)
+  event_logs     EventLog[]
+  ItemSubmission ItemSubmission[]
 }
 
 model Progress {
@@ -70,131 +67,147 @@ model Progress {
   content_id String
   status     String   @default("not_started")
   updated_at DateTime @updatedAt
-
-  user    User    @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  content Content @relation(fields: [content_id], references: [id], onDelete: Cascade)
+  content    Content  @relation(fields: [content_id], references: [id], onDelete: Cascade)
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@unique([user_id, content_id])
 }
 
+// ─── Question ─────────────────────────────────────────────────────────────────
 model Question {
-  id                String    @id @default(cuid())
-  content_id        String
-  order             Int       @default(0)
-  phase             String
-  body              String
-  file_path         String?
-  answer_mode       String    @default("staged")
-  accepted_answers  String[]
-  has_sub_questions Boolean   @default(false)
-  allow_attachment  Boolean   @default(false)
-  show_feedback     Boolean   @default(false)
-  published         Boolean   @default(false)
-  level             String?
-  set_key           String?
-  groups            String[]  @default([])
-  has_explanation   Boolean   @default(false)
-  exp_understanding String?
-  exp_extraction    String?
-  exp_equation      String?
-  exp_answer        String?
-  exp_check         String?
-  created_at        DateTime  @default(now())
-  updated_at        DateTime  @updatedAt
-
-  content       Content            @relation(fields: [content_id], references: [id], onDelete: Cascade)
-  responses     QuestionResponse[]
-  sub_questions SubQuestion[]
+  id               String             @id @default(cuid())
+  content_id       String
+  order            Int                @default(0)
+  phase            String             // 'practice' | 'pre' | 'post'
+  body             String
+  answer_mode      String             @default("staged")
+  accepted_answers String[]
+  allow_attachment Boolean            @default(false)
+  show_feedback    Boolean            @default(false)
+  published        Boolean            @default(false)
+  level            String?            // 'L0' | 'L1' | 'L2' (pre/post only)
+  set_key          String?            // groups questions in a set (pre/post only)
+  groups           String[]           @default([])
+  // ── P1/P2 バリアント ─────────────────────────────────────────────────────
+  variant          String?            // 'P1' (標準表現) | 'P2' (操作表現) | null (practice)
+  pair_key         String?            // 同じ問題の P1 と P2 を紐づけるキー
+  // ── 解説 ─────────────────────────────────────────────────────────────────
+  has_explanation      Boolean        @default(false)
+  exp_understanding    String?
+  exp_extraction       String?
+  exp_equation         String?
+  exp_answer           String?
+  exp_check            String?
+  // ── 小問あり ─────────────────────────────────────────────────────────────
+  has_sub_questions    Boolean        @default(false)
+  created_at           DateTime       @default(now())
+  updated_at           DateTime       @updatedAt
+  content              Content        @relation(fields: [content_id], references: [id], onDelete: Cascade)
+  responses            QuestionResponse[]
+  sub_questions        SubQuestion[]
 
   @@index([content_id])
+  @@index([pair_key])
 }
 
+// ─── SubQuestion ──────────────────────────────────────────────────────────────
+// 1つの Question の中に複数の小問がある場合に使用（例：「次の各問に答えよ」）
 model SubQuestion {
-  id                String   @id @default(cuid())
-  question_id       String
-  order             Int      @default(0)
-  body              String
-  file_path         String?
-  accepted_answers  String[]
-  has_explanation   Boolean  @default(false)
+  id               String                @id @default(cuid())
+  question_id      String
+  order            Int                   @default(0)
+  body             String
+  accepted_answers String[]
+  has_explanation  Boolean               @default(false)
   exp_understanding String?
-  exp_extraction    String?
-  exp_equation      String?
-  exp_answer        String?
-  exp_check         String?
-  created_at        DateTime @default(now())
-
-  question  Question              @relation(fields: [question_id], references: [id], onDelete: Cascade)
-  responses SubQuestionResponse[]
+  exp_extraction   String?
+  exp_equation     String?
+  exp_answer       String?
+  exp_check        String?
+  file_path        String?
+  created_at       DateTime              @default(now())
+  question         Question              @relation(fields: [question_id], references: [id], onDelete: Cascade)
+  responses        SubQuestionResponse[]
 
   @@index([question_id])
 }
 
+// ─── QuestionResponse ─────────────────────────────────────────────────────────
 model QuestionResponse {
-  id                          String    @id @default(cuid())
-  user_id                     String
-  question_id                 String
-  attempt                     Int       @default(1)
-  group                       String?
-  understanding               String?
-  extraction                  String?
-  equation                    String?
-  answer                      String
-  check                       String?
-  attachment_url              String?
-  is_correct                  Boolean
-  is_correct_override         Boolean?
-  started_at                  DateTime?
-  submitted_at                DateTime  @default(now())
-  explanation_viewed_at       DateTime?
-  explanation_viewed_attempt  Int?
+  id                  String   @id @default(cuid())
+  user_id             String
+  question_id         String
+  attempt             Int      @default(1)
+  group               String?
+  // 実際に表示されたバリアント（P1 or P2）。practice は null
+  assigned_variant    String?
+  understanding       String?
+  extraction          String?
+  equation            String?
+  answer              String
+  check               String?
+  attachment_url      String?
+  is_correct          Boolean
+  is_correct_override Boolean?
+  started_at          DateTime?
+  submitted_at        DateTime @default(now())
+  question            Question @relation(fields: [question_id], references: [id], onDelete: Cascade)
+  user                User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
-  user     User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  question Question @relation(fields: [question_id], references: [id], onDelete: Cascade)
-
-  @@index([question_id])
-  @@index([user_id])
+  @@index([user_id, question_id])
 }
 
+// ─── SubQuestionResponse ──────────────────────────────────────────────────────
 model SubQuestionResponse {
-  id                          String    @id @default(cuid())
-  user_id                     String
-  sub_question_id             String
-  attempt                     Int       @default(1)
-  group                       String?
-  understanding               String?
-  extraction                  String?
-  equation                    String?
-  answer                      String
-  check                       String?
-  attachment_url              String?
-  is_correct                  Boolean
-  is_correct_override         Boolean?
-  started_at                  DateTime?
-  submitted_at                DateTime  @default(now())
-  explanation_viewed_at       DateTime?
-  explanation_viewed_attempt  Int?
+  id                  String      @id @default(cuid())
+  user_id             String
+  sub_question_id     String
+  attempt             Int         @default(1)
+  group               String?
+  understanding       String?
+  extraction          String?
+  equation            String?
+  answer              String
+  check               String?
+  is_correct          Boolean
+  is_correct_override Boolean?
+  started_at          DateTime?
+  submitted_at        DateTime    @default(now())
+  sub_question        SubQuestion @relation(fields: [sub_question_id], references: [id], onDelete: Cascade)
+  user                User        @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
-  user         User        @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  sub_question SubQuestion @relation(fields: [sub_question_id], references: [id], onDelete: Cascade)
-
-  @@index([sub_question_id])
-  @@index([user_id])
+  @@index([user_id, sub_question_id])
 }
 
+// ─── EventLog ─────────────────────────────────────────────────────────────────
 model EventLog {
-  id          String   @id @default(cuid())
+  id          String       @id @default(cuid())
   user_id     String
   content_id  String?
   item_id     String?
   event       String
   payload     Json?
   client_time DateTime
-  created_at  DateTime @default(now())
-
-  user    User         @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  content Content?     @relation(fields: [content_id], references: [id], onDelete: SetNull)
-  item    ContentItem? @relation(fields: [item_id], references: [id], onDelete: SetNull)
+  created_at  DateTime     @default(now())
+  content     Content?     @relation(fields: [content_id], references: [id])
+  item        ContentItem? @relation(fields: [item_id], references: [id])
+  user        User         @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([user_id, content_id])
+}
+
+// ─── ItemSubmission ───────────────────────────────────────────────────────────
+model ItemSubmission {
+  id           String      @id
+  user_id      String
+  content_id   String
+  item_id      String
+  file_path    String
+  filename     String
+  submitted_at DateTime    @default(now())
+  Content      Content     @relation(fields: [content_id], references: [id], onDelete: Cascade)
+  ContentItem  ContentItem @relation(fields: [item_id], references: [id], onDelete: Cascade)
+  User         User        @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, item_id])
 }
