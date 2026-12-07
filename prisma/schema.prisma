@@ -80,7 +80,10 @@ model Question {
   order            Int                @default(0)
   phase            String             // 'practice' | 'pre' | 'post'
   body             String
+  // answer_mode: 'staged'(C-Cモデル, pre/post用) | 'direct_answer'(答えのみ) | 'direct_text'(記述式)
   answer_mode      String             @default("staged")
+  // direct系のとき、任意コメント欄を表示するか
+  allow_comment    Boolean            @default(false)
   accepted_answers String[]
   allow_attachment Boolean            @default(false)
   show_feedback    Boolean            @default(false)
@@ -146,6 +149,8 @@ model QuestionResponse {
   equation            String?
   answer              String
   check               String?
+  // direct系の任意コメント
+  comment             String?
   attachment_url      String?
   is_correct          Boolean
   is_correct_override Boolean?

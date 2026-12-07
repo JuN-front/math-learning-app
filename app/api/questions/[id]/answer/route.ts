@@ -7,9 +7,13 @@ const normalize = (s: string) =>
   s.trim().replace(/\s+/g, '').replace(/[　]/g, '').toLowerCase();
 
 // POST /api/questions/[id]/answer
-// Body for direct/staged question: { understanding?, extraction?, equation?, answer, check? }
-// Body for sub-question:           { sub_question_id, understanding?, extraction?, equation?, answer, check? }
-// SECURITY: accepted_answers are fetched server-side only, never sent to client.
+// Body (staged / pre・post):
+//   { understanding, extraction, equation, answer, check?, started_at?, assigned_variant? }
+// Body (direct_answer / direct_text / practice):
+//   { answer, comment?, started_at? }
+// Body (sub-question):
+//   { sub_question_id, understanding?, ..., answer, check?, started_at? }
+// SECURITY: accepted_answers は絶対にクライアントに送らない
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
@@ -24,8 +28,10 @@ export async function POST(
     where: { id: questionId },
     select: {
       id: true,
+      phase: true,
       answer_mode: true,
       accepted_answers: true,
+      allow_comment: true,
       has_sub_questions: true,
       show_feedback: true,
       published: true,
@@ -35,6 +41,7 @@ export async function POST(
       exp_equation: true,
       exp_answer: true,
       exp_check: true,
+      variant: true,
     },
   });
 
@@ -54,7 +61,7 @@ export async function POST(
   const answer = String(body.answer ?? '').trim();
   if (!answer) return NextResponse.json({ error: 'Answer required' }, { status: 400 });
 
-  // --- Sub-question answer ---
+  // ── Sub-question answer ────────────────────────────────────────────────────
   if (body.sub_question_id) {
     const subQ = await prisma.subQuestion.findUnique({
       where: { id: String(body.sub_question_id) },
@@ -112,8 +119,10 @@ export async function POST(
     return NextResponse.json(resp);
   }
 
-  // --- Main question answer ---
-  const is_correct = question.accepted_answers.some(a => normalize(a) === normalize(answer));
+  // ── Main question answer ───────────────────────────────────────────────────
+  const is_correct = question.accepted_answers.length > 0
+    ? question.accepted_answers.some(a => normalize(a) === normalize(answer))
+    : true; // direct_text（記述式）で accepted_answers が空の場合は常に記録のみ
 
   const prevWrong = await prisma.questionResponse.count({
     where: { user_id: userId, question_id: questionId, is_correct: false },
@@ -122,17 +131,34 @@ export async function POST(
     where: { user_id: userId, question_id: questionId },
   });
 
+  // assigned_variant: practice は常に null
+  // pre/post は client の値を question.variant で検証してフォールバック
+  let assigned_variant: string | null = null;
+  if (question.phase !== 'practice' && question.variant) {
+    const clientVariant = body.assigned_variant ?? null;
+    assigned_variant =
+      clientVariant === question.variant ? clientVariant : question.variant;
+  }
+
+  // comment: allow_comment が true のときのみ保存
+  const comment = question.allow_comment ? (body.comment ?? null) : null;
+
+  // staged (C-Cモデル) のときのみ各段階フィールドを保存
+  const isStagedMode = question.answer_mode === 'staged';
+
   await prisma.questionResponse.create({
     data: {
       user_id: userId,
       question_id: questionId,
       attempt: prevAttempts + 1,
       group: session.user.group ?? null,
-      understanding: body.understanding ?? null,
-      extraction: body.extraction ?? null,
-      equation: body.equation ?? null,
+      assigned_variant,
+      understanding: isStagedMode ? (body.understanding ?? null) : null,
+      extraction:    isStagedMode ? (body.extraction ?? null)    : null,
+      equation:      isStagedMode ? (body.equation ?? null)      : null,
       answer,
-      check: body.check ?? null,
+      check:         isStagedMode ? (body.check ?? null)         : null,
+      comment,
       is_correct,
       started_at: body.started_at ? new Date(body.started_at) : null,
     },
@@ -140,16 +166,26 @@ export async function POST(
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const resp: Record<string, any> = { is_correct };
-  if (is_correct && question.has_explanation) {
-    resp.explanation = {
-      exp_understanding: question.exp_understanding,
-      exp_extraction: question.exp_extraction,
-      exp_equation: question.exp_equation,
-      exp_answer: question.exp_answer,
-      exp_check: question.exp_check,
-    };
-  } else if (!is_correct && prevWrong + 1 >= 3 && question.has_explanation) {
-    resp.explanation_unlocked = true;
+
+  // 解説は staged (pre/post) のみ返す。practice は正誤のみ
+  if (isStagedMode) {
+    if (is_correct && question.has_explanation) {
+      resp.explanation = {
+        exp_understanding: question.exp_understanding,
+        exp_extraction:    question.exp_extraction,
+        exp_equation:      question.exp_equation,
+        exp_answer:        question.exp_answer,
+        exp_check:         question.exp_check,
+      };
+    } else if (!is_correct && prevWrong + 1 >= 3 && question.has_explanation) {
+      resp.explanation_unlocked = true;
+    }
   }
+
+  // direct_text（記述式）は正誤判定しない旨をクライアントに伝える
+  if (question.answer_mode === 'direct_text') {
+    resp.is_correct = null; // null = 判定なし（記述式）
+  }
+
   return NextResponse.json(resp);
 }
