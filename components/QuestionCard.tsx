@@ -1,6 +1,7 @@
 'use client';
 import { useRef, useState, useEffect, useCallback } from 'react';
 import { ChevronDown, ChevronUp, CheckCircle, XCircle, Loader2, MessageSquare } from 'lucide-react';
+import MathAnswerInput from '@/components/MathAnswerInput';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface SubQuestionData {
@@ -93,10 +94,6 @@ const textareaStyle: React.CSSProperties = {
 const labelStyle: React.CSSProperties = {
   display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 4,
 };
-const inputStyle: React.CSSProperties = {
-  width: '100%', padding: '8px 12px', border: '1px solid #d1d5db',
-  borderRadius: 8, fontSize: 13, fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box',
-};
 const submitBtn = (disabled: boolean): React.CSSProperties => ({
   background: disabled ? '#9ca3af' : '#0f1c2e', color: '#fff', border: 'none',
   borderRadius: 8, padding: '9px 20px', fontSize: 13, fontWeight: 500,
@@ -104,31 +101,34 @@ const submitBtn = (disabled: boolean): React.CSSProperties => ({
 });
 
 // ─── Paste detection ──────────────────────────────────────────────────────────
+// field: どの欄への貼り付けか / len: 貼り付けた文字数
 function usePasteDetect(questionId: string, contentId: string) {
-  return useCallback((field: string, e: React.ClipboardEvent) => {
-    const len = e.clipboardData?.getData('text')?.length ?? 0;
+  return useCallback((field: string, len: number) => {
     sendLog('paste_detected', { question_id: questionId, field, pasted_length: len }, contentId);
   }, [questionId, contentId]);
 }
 
+const pastedLength = (e: React.ClipboardEvent) => e.clipboardData?.getData('text')?.length ?? 0;
+
 // ─── Staged form (C-C model: pre / post) ─────────────────────────────────────
+type StageKey = 'understanding' | 'extraction' | 'equation' | 'answer' | 'check';
+const EMPTY_FIELDS: Record<StageKey, string> = { understanding: '', extraction: '', equation: '', answer: '', check: '' };
+
 function StagedForm({
   question, contentId, onSubmitted,
 }: {
   question: QuestionData; contentId: string; onSubmitted: () => void;
 }) {
-  const [fields, setFields] = useState({ understanding: '', extraction: '', equation: '', answer: '', check: '' });
+  const [fields, setFields] = useState<Record<StageKey, string>>(EMPTY_FIELDS);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<{ is_correct: boolean; explanation?: Record<string, string | null> } | null>(null);
   const startedAt = useRef<string | null>(null);
   const onPaste = usePasteDetect(question.id, contentId);
 
-  const setF = (k: keyof typeof fields) => (e: React.ChangeEvent<HTMLTextAreaElement | HTMLInputElement>) => {
+  const update = (k: StageKey) => (value: string) => {
     if (!startedAt.current) startedAt.current = new Date().toISOString();
-    setFields(p => ({ ...p, [k]: e.target.value }));
+    setFields(p => ({ ...p, [k]: value }));
   };
-
-  const handlePaste = (field: string) => (e: React.ClipboardEvent) => onPaste(field, e);
 
   const handleSubmit = async () => {
     if (!fields.answer.trim()) return;
@@ -148,7 +148,7 @@ function StagedForm({
     if (data.is_correct) onSubmitted();
   };
 
-  const stages: { key: keyof typeof fields; label: string; placeholder: string; required?: boolean }[] = [
+  const stages: { key: StageKey; label: string; placeholder: string; required?: boolean }[] = [
     { key: 'understanding', label: '① 理解（問題を自分の言葉で）', placeholder: '問題文を自分の言葉で言い換えてみよう' },
     { key: 'extraction',    label: '② 抽出（わかっていることと求めること）', placeholder: '既知の値と未知の値を整理しよう' },
     { key: 'equation',      label: '③ 式化（立式）', placeholder: '解くための式を立ててみよう' },
@@ -162,7 +162,7 @@ function StagedForm({
         <FeedbackBanner isCorrect={result.is_correct} />
         {result.explanation && <ExplanationPanel exp={result.explanation} stages={stages.map(s => s.key)} />}
         {!result.is_correct && (
-          <button onClick={() => { setResult(null); setFields({ understanding: '', extraction: '', equation: '', answer: '', check: '' }); }}
+          <button onClick={() => { setResult(null); setFields(EMPTY_FIELDS); }}
             style={{ marginTop: 12, fontSize: 12, color: '#378ADD', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>
             もう一度挑戦する
           </button>
@@ -176,17 +176,22 @@ function StagedForm({
       {stages.map(s => (
         <div key={s.key}>
           <label style={labelStyle}>{s.label}{s.required && <span style={{ color: '#ef4444' }}> *</span>}</label>
-          {s.key === 'answer' ? (
-            <input
-              style={inputStyle} value={fields[s.key]}
-              onChange={setF(s.key)} placeholder={s.placeholder}
-              onPaste={handlePaste(s.key)}
-            />
-          ) : (
+          {s.key === 'understanding' || s.key === 'extraction' ? (
+            // 文章で書く段階：数式の変換・プレビューは使わない
             <textarea
               style={textareaStyle} value={fields[s.key]}
-              onChange={setF(s.key)} placeholder={s.placeholder}
-              onPaste={handlePaste(s.key)}
+              onChange={e => update(s.key)(e.target.value)} placeholder={s.placeholder}
+              onPaste={e => onPaste(s.key, pastedLength(e))}
+            />
+          ) : (
+            <MathAnswerInput
+              value={fields[s.key]}
+              onChange={update(s.key)}
+              onPasteDetected={len => onPaste(s.key, len)}
+              placeholder={s.placeholder}
+              multiline={s.key !== 'answer'}
+              allowEditor={s.key === 'answer' || s.key === 'equation'}
+              hint={s.key === 'answer'}
             />
           )}
         </div>
@@ -214,10 +219,7 @@ function DirectForm({
   const startedAt = useRef<string | null>(null);
   const onPaste = usePasteDetect(question.id, contentId);
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    if (!startedAt.current) startedAt.current = new Date().toISOString();
-    setAnswer(e.target.value);
-  };
+  const markStarted = () => { if (!startedAt.current) startedAt.current = new Date().toISOString(); };
 
   const handleSubmit = async () => {
     if (!answer.trim()) return;
@@ -268,17 +270,21 @@ function DirectForm({
           {isTextMode ? '記述（自由記述）' : '答え'}<span style={{ color: '#ef4444' }}> *</span>
         </label>
         {isTextMode ? (
+          // 記述式：文章なので数式の変換・プレビューは使わない
           <textarea
             style={{ ...textareaStyle, minHeight: 100 }}
-            value={answer} onChange={handleChange}
+            value={answer}
+            onChange={e => { markStarted(); setAnswer(e.target.value); }}
             placeholder="解答を記述してください"
-            onPaste={e => onPaste('answer', e)}
+            onPaste={e => onPaste('answer', pastedLength(e))}
           />
         ) : (
-          <input
-            style={inputStyle} value={answer} onChange={handleChange}
+          <MathAnswerInput
+            value={answer}
+            onChange={v => { markStarted(); setAnswer(v); }}
+            onPasteDetected={len => onPaste('answer', len)}
             placeholder="答えを入力"
-            onPaste={e => onPaste('answer', e)}
+            allowEditor
           />
         )}
       </div>
@@ -293,7 +299,7 @@ function DirectForm({
             style={{ ...textareaStyle, minHeight: 60, borderColor: '#e5e7eb' }}
             value={comment} onChange={e => setComment(e.target.value)}
             placeholder="解き方や気づきをメモしてもOK"
-            onPaste={e => onPaste('comment', e)}
+            onPaste={e => onPaste('comment', pastedLength(e))}
           />
         </div>
       )}
@@ -340,16 +346,20 @@ function SubQuestionBlock({
       {result ? (
         <FeedbackBanner isCorrect={result.is_correct} compact />
       ) : (
-        <div style={{ display: 'flex', gap: 8 }}>
-          <input
-            style={{ ...inputStyle, flex: 1 }} value={answer}
-            onChange={e => { if (!startedAt.current) startedAt.current = new Date().toISOString(); setAnswer(e.target.value); }}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <MathAnswerInput
+            value={answer}
+            onChange={v => { if (!startedAt.current) startedAt.current = new Date().toISOString(); setAnswer(v); }}
+            onPasteDetected={len => onPaste(`sub_${subQ.id}`, len)}
             placeholder="答えを入力"
-            onPaste={e => onPaste(`sub_${subQ.id}`, e)}
+            allowEditor
+            hint={false}
           />
-          <button onClick={handleSubmit} disabled={submitting || !answer.trim()} style={submitBtn(submitting || !answer.trim())}>
-            {submitting ? '…' : '提出'}
-          </button>
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button onClick={handleSubmit} disabled={submitting || !answer.trim()} style={submitBtn(submitting || !answer.trim())}>
+              {submitting ? '…' : '提出'}
+            </button>
+          </div>
         </div>
       )}
     </div>

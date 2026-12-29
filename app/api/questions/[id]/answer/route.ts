@@ -2,9 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { isAnswerCorrect } from '@/lib/mathExpr';
 
-const normalize = (s: string) =>
-  s.trim().replace(/\s+/g, '').replace(/[　]/g, '').toLowerCase();
+// 異常に長い入力を弾く（数式の解析は別途 200 文字まで）
+const MAX_ANSWER_LEN = 2000;
 
 // POST /api/questions/[id]/answer
 // Body (staged / pre・post):
@@ -13,7 +14,10 @@ const normalize = (s: string) =>
 //   { answer, comment?, started_at? }
 // Body (sub-question):
 //   { sub_question_id, understanding?, ..., answer, check?, started_at? }
-// SECURITY: accepted_answers は絶対にクライアントに送らない
+//
+// 正誤判定は isAnswerCorrect（lib/mathExpr.ts）：
+//   全角半角・上付き文字・LaTeX などを正規化し、文字列一致 → 数式としての同値 の順に判定する。
+// SECURITY: accepted_answers は絶対にクライアントに送らない（判定はこのファイル内で完結させる）
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
@@ -60,6 +64,9 @@ export async function POST(
 
   const answer = String(body.answer ?? '').trim();
   if (!answer) return NextResponse.json({ error: 'Answer required' }, { status: 400 });
+  if (answer.length > MAX_ANSWER_LEN) {
+    return NextResponse.json({ error: 'Answer too long' }, { status: 400 });
+  }
 
   // ── Sub-question answer ────────────────────────────────────────────────────
   if (body.sub_question_id) {
@@ -78,7 +85,7 @@ export async function POST(
     });
     if (!subQ) return NextResponse.json({ error: 'SubQuestion not found' }, { status: 404 });
 
-    const is_correct = subQ.accepted_answers.some(a => normalize(a) === normalize(answer));
+    const is_correct = isAnswerCorrect(answer, subQ.accepted_answers);
 
     const prevWrong = await prisma.subQuestionResponse.count({
       where: { user_id: userId, sub_question_id: subQ.id, is_correct: false },
@@ -121,8 +128,8 @@ export async function POST(
 
   // ── Main question answer ───────────────────────────────────────────────────
   const is_correct = question.accepted_answers.length > 0
-    ? question.accepted_answers.some(a => normalize(a) === normalize(answer))
-    : true; // direct_text（記述式）で accepted_answers が空の場合は常に記録のみ
+    ? isAnswerCorrect(answer, question.accepted_answers)
+    : true; // direct_text（記述式）で accepted_answers が空の場合は記録のみ
 
   const prevWrong = await prisma.questionResponse.count({
     where: { user_id: userId, question_id: questionId, is_correct: false },
