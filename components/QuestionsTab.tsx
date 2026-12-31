@@ -14,6 +14,7 @@ interface Question {
   phase: string;
   body: string;
   answer_mode: string;
+  allow_comment?: boolean;
   accepted_answers: string[];
   allow_attachment: boolean;
   show_feedback: boolean;
@@ -135,7 +136,9 @@ function PracticeForm({ contentId, onSaved, onClose }: { contentId: string; onSa
   const [body, setBody] = useState('');
   const [hasSubQuestions, setHasSubQuestions] = useState(false);
   const [subQuestions, setSubQuestions] = useState<SubQDraft[]>([emptySubQ()]);
-  const [answerMode, setAnswerMode] = useState<'staged' | 'simple'>('staged');
+  // 練習問題は C-C 形式にしない：答えのみ(direct_answer) / 記述式(direct_text)
+  const [answerMode, setAnswerMode] = useState<'direct_answer' | 'direct_text'>('direct_answer');
+  const [allowComment, setAllowComment] = useState(false);
   const [acceptedAnswers, setAcceptedAnswers] = useState('');
   const [allowAttachment, setAllowAttachment] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
@@ -157,7 +160,8 @@ function PracticeForm({ contentId, onSaved, onClose }: { contentId: string; onSa
         if (!subQuestions[i].body.trim()) { setError(`小問(${i + 1})の問題文を入力してください`); return; }
       }
     } else {
-      if (!acceptedAnswers.trim()) { setError('正解を入力してください'); return; }
+      // 記述式は正解なし（回答の記録のみ）でもよい
+      if (answerMode === 'direct_answer' && !acceptedAnswers.trim()) { setError('正解を入力してください'); return; }
     }
     setSaving(true);
     setError('');
@@ -169,6 +173,7 @@ function PracticeForm({ contentId, onSaved, onClose }: { contentId: string; onSa
         content_id: contentId,
         body: body.trim(),
         answer_mode: answerMode,
+        allow_comment: allowComment,
         has_sub_questions: hasSubQuestions,
         accepted_answers: hasSubQuestions ? [] : acceptedAnswers.split('\n').map(s => s.trim()).filter(Boolean),
         sub_questions: hasSubQuestions ? subQuestions.map((s, i) => ({
@@ -236,8 +241,17 @@ function PracticeForm({ contentId, onSaved, onClose }: { contentId: string; onSa
       ) : (
         <>
           <div>
-            <label style={labelStyle}>正解（1行1パターン）</label>
+            <label style={labelStyle}>
+              {answerMode === 'direct_text' ? '正解（任意：空欄なら回答の記録のみで、正誤は判定しません）' : '正解（1行1パターン）'}
+            </label>
             <textarea value={acceptedAnswers} onChange={e => setAcceptedAnswers(e.target.value)} rows={3} style={{ ...inputStyle, resize: 'vertical' }} placeholder={'x=-1\n-1'} />
+            {answerMode === 'direct_answer' && (
+              <div style={{ fontSize: 11, color: '#6b7280', marginTop: 4, lineHeight: 1.6 }}>
+                数式は同じ値になる書き方も正解になります（例：<code>3n-2</code> と <code>-2+3n</code>）。<br />
+                添字つきの答え（例：<code>a_n=3n-2</code>）は文字列の一致で判定するので、<code>3n-2</code> と <code>a_n=3n-2</code> の両方を書いてください。<br />
+                書いたとおりの文字列だけを正解にしたいときは、行の先頭に <code>text:</code> を付けます。
+              </div>
+            )}
           </div>
           {/* 解説 */}
           <label style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontWeight: 500, color: '#374151' }}>
@@ -259,13 +273,16 @@ function PracticeForm({ contentId, onSaved, onClose }: { contentId: string; onSa
       )}
 
       <div>
-        <label style={labelStyle}>解答モード</label>
-        <select value={answerMode} onChange={e => setAnswerMode(e.target.value as 'staged' | 'simple')} style={inputStyle}>
-          <option value="staged">段階入力（理解度・抽出・立式・解答・確認）</option>
-          <option value="simple">シンプル（解答のみ）</option>
+        <label style={labelStyle}>解答の形式</label>
+        <select value={answerMode} onChange={e => setAnswerMode(e.target.value as 'direct_answer' | 'direct_text')} style={inputStyle}>
+          <option value="direct_answer">答えのみ（数式・数値を入力）</option>
+          <option value="direct_text">記述式（文章で説明を書く）</option>
         </select>
       </div>
-      <div style={{ display: 'flex', gap: 20 }}>
+      <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
+        <label style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+          <input type="checkbox" checked={allowComment} onChange={e => setAllowComment(e.target.checked)} /> 任意コメント欄を表示
+        </label>
         <label style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
           <input type="checkbox" checked={allowAttachment} onChange={e => setAllowAttachment(e.target.checked)} /> 添付ファイル許可
         </label>
@@ -291,7 +308,6 @@ function TestSetForm({ contentId, setIndex, phase, onSaved, onClose }: { content
   // 小問設定: グループごとに独立
   const [hasSubQMap, setHasSubQMap] = useState<Record<string, boolean>>({ A: false, B: false, C: false });
   const [subQMap, setSubQMap] = useState<Record<string, SubQDraft[]>>({ A: [emptySubQ()], B: [emptySubQ()], C: [emptySubQ()] });
-  const [answerMode, setAnswerMode] = useState<'staged' | 'simple'>('staged');
   const [allowAttachment, setAllowAttachment] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -336,7 +352,7 @@ function TestSetForm({ contentId, setIndex, phase, onSaved, onClose }: { content
             exp_check: s.expCheck || null,
           })) : [],
         })),
-        answer_mode: answerMode,
+        answer_mode: 'staged', // 事前・事後テストは C-C 形式で固定
         allow_attachment: allowAttachment,
         show_feedback: showFeedback,
       }),
@@ -410,11 +426,10 @@ function TestSetForm({ contentId, setIndex, phase, onSaved, onClose }: { content
       {/* Common settings */}
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
         <div style={{ flex: '1 1 200px' }}>
-          <label style={labelStyle}>解答モード</label>
-          <select value={answerMode} onChange={e => setAnswerMode(e.target.value as 'staged' | 'simple')} style={inputStyle}>
-            <option value="staged">段階入力</option>
-            <option value="simple">シンプル</option>
-          </select>
+          <label style={labelStyle}>解答の形式</label>
+          <div style={{ fontSize: 12, color: '#6b7280', padding: '8px 12px', background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 8 }}>
+            C-C モデル（理解・抽出・式化・答え・検算）固定
+          </div>
         </div>
         <div style={{ display: 'flex', gap: 20, alignItems: 'flex-end', paddingBottom: 2 }}>
           <label style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
@@ -668,8 +683,8 @@ export default function QuestionsTab({ contents }: QuestionsTabProps) {
                       <td style={{ padding: '10px 14px', color: '#6b7280' }}>{r.question?.level ?? '—'}</td>
                       <td style={{ padding: '10px 14px', fontFamily: 'monospace' }}>{r.answer}</td>
                       <td style={{ padding: '10px 14px' }}>
-                        <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 99, background: r.is_correct ? '#dcfce7' : '#fee2e2', color: r.is_correct ? '#16a34a' : '#dc2626' }}>
-                          {r.is_correct ? '正解' : '不正解'}
+                        <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 99, background: r.is_correct === null ? '#f3f4f6' : r.is_correct ? '#dcfce7' : '#fee2e2', color: r.is_correct === null ? '#6b7280' : r.is_correct ? '#16a34a' : '#dc2626' }}>
+                          {r.is_correct === null ? '判定なし' : r.is_correct ? '正解' : '不正解'}
                         </span>
                       </td>
                       <td style={{ padding: '10px 14px', color: '#9ca3af' }}>{r.submitted_at ? new Date(r.submitted_at).toLocaleString('ja-JP') : '—'}</td>
@@ -751,7 +766,8 @@ function QuestionRow({ q, onDelete, onLoadQuestions }: { q: Question; onDelete: 
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {q.level && <span style={{ fontSize: 11, background: '#eff6ff', color: '#2563eb', padding: '1px 8px', borderRadius: 99, fontWeight: 500 }}>{q.level}</span>}
           {q.groups.map(g => <span key={g} style={{ fontSize: 11, background: GROUP_COLORS[g] ?? '#f3f4f6', color: GROUP_TEXT[g] ?? '#374151', padding: '1px 8px', borderRadius: 99, fontWeight: 600 }}>G{g}</span>)}
-          <span style={{ fontSize: 11, color: '#9ca3af' }}>{q.answer_mode === 'staged' ? '段階入力' : 'シンプル'}</span>
+          <span style={{ fontSize: 11, color: '#9ca3af' }}>{q.answer_mode === 'staged' ? 'C-C形式' : q.answer_mode === 'direct_text' ? '記述式' : '答えのみ'}</span>
+          {q.allow_comment && <span style={{ fontSize: 11, color: '#9ca3af' }}>コメント欄あり</span>}
         </div>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
