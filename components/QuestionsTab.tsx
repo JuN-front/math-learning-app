@@ -22,6 +22,19 @@ interface Question {
   level: string | null;
   set_key: string | null;
   groups: string[];
+  has_sub_questions?: boolean;
+  has_explanation?: boolean;
+  exp_understanding?: string | null;
+  exp_extraction?: string | null;
+  exp_equation?: string | null;
+  exp_answer?: string | null;
+  exp_check?: string | null;
+  sub_questions?: {
+    id: string; order: number; body: string; accepted_answers: string[];
+    has_explanation: boolean;
+    exp_understanding: string | null; exp_extraction: string | null; exp_equation: string | null;
+    exp_answer: string | null; exp_check: string | null;
+  }[];
 }
 
 interface QuestionsTabProps {
@@ -62,6 +75,7 @@ function Modal({ title, onClose, children, wide }: { title: string; onClose: () 
 
 // ─── SubQuestion editor ───────────────────────────────────────────────────────
 interface SubQDraft {
+  id?: string; // 既存の小問（編集時）
   body: string;
   acceptedAnswers: string;
   hasExplanation: boolean;
@@ -127,6 +141,170 @@ function SubQuestionEditor({ subs, onChange }: { subs: SubQDraft[]; onChange: (s
       <button onClick={add} style={{ ...btnSecondary, fontSize: 12, padding: '6px 12px', alignSelf: 'flex-start' }}>
         ＋ 小問を追加
       </button>
+    </div>
+  );
+}
+
+// ─── Edit Question Form ───────────────────────────────────────────────────────
+function EditQuestionForm({ q, onSaved, onClose }: { q: Question; onSaved: () => void; onClose: () => void }) {
+  const isPractice = q.phase === 'practice';
+  const hasSub = !!q.has_sub_questions;
+  const [body, setBody] = useState(q.body);
+  const [answerMode, setAnswerMode] = useState<'direct_answer' | 'direct_text'>(q.answer_mode === 'direct_text' ? 'direct_text' : 'direct_answer');
+  const [allowComment, setAllowComment] = useState(!!q.allow_comment);
+  const [acceptedAnswers, setAcceptedAnswers] = useState((q.accepted_answers ?? []).join('\n'));
+  const [allowAttachment, setAllowAttachment] = useState(q.allow_attachment);
+  const [showFeedback, setShowFeedback] = useState(q.show_feedback);
+  const [hasExplanation, setHasExplanation] = useState(!!q.has_explanation);
+  const [exp, setExp] = useState({
+    understanding: q.exp_understanding ?? '', extraction: q.exp_extraction ?? '', equation: q.exp_equation ?? '',
+    answer: q.exp_answer ?? '', check: q.exp_check ?? '',
+  });
+  const [subs, setSubs] = useState<SubQDraft[]>((q.sub_questions ?? []).map(s => ({
+    id: s.id, body: s.body, acceptedAnswers: (s.accepted_answers ?? []).join('\n'), hasExplanation: s.has_explanation,
+    expUnderstanding: s.exp_understanding ?? '', expExtraction: s.exp_extraction ?? '', expEquation: s.exp_equation ?? '',
+    expAnswer: s.exp_answer ?? '', expCheck: s.exp_check ?? '',
+  })));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const lines = (v: string) => v.split('\n').map(x => x.trim()).filter(Boolean);
+
+  async function handleSave() {
+    if (!body.trim()) { setError('問題文を入力してください'); return; }
+    if (hasSub) {
+      if (subs.length < 2) { setError('小問は2問以上必要です'); return; }
+      for (let i = 0; i < subs.length; i++) {
+        if (!subs[i].body.trim()) { setError(`小問(${i + 1})の問題文を入力してください`); return; }
+      }
+    } else if (isPractice && answerMode === 'direct_answer' && lines(acceptedAnswers).length === 0) {
+      setError('正解を入力してください'); return;
+    }
+    setSaving(true);
+    setError('');
+    const payload: Record<string, unknown> = {
+      body: body.trim(),
+      allow_attachment: allowAttachment,
+      show_feedback: showFeedback,
+    };
+    if (isPractice) { payload.answer_mode = answerMode; payload.allow_comment = allowComment; }
+    if (hasSub) {
+      payload.sub_questions = subs.map(s => ({
+        id: s.id,
+        body: s.body.trim(),
+        accepted_answers: lines(s.acceptedAnswers),
+        has_explanation: s.hasExplanation,
+        exp_understanding: s.expUnderstanding, exp_extraction: s.expExtraction, exp_equation: s.expEquation,
+        exp_answer: s.expAnswer, exp_check: s.expCheck,
+      }));
+    } else {
+      payload.accepted_answers = lines(acceptedAnswers);
+      payload.has_explanation = hasExplanation;
+      payload.exp_understanding = exp.understanding; payload.exp_extraction = exp.extraction; payload.exp_equation = exp.equation;
+      payload.exp_answer = exp.answer; payload.exp_check = exp.check;
+    }
+    const res = await fetch(`/api/admin/questions/${q.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    setSaving(false);
+    if (!res.ok) { const d = await res.json().catch(() => ({})); setError(d.error || 'エラーが発生しました'); return; }
+    onSaved();
+    onClose();
+  }
+
+  const expRows = [
+    { key: 'understanding' as const, label: '① 問題の理解（任意）' },
+    { key: 'extraction' as const, label: '② 情報の整理（任意）' },
+    { key: 'equation' as const, label: '③ 立式（任意）' },
+    { key: 'answer' as const, label: '④ 答え（必須）' },
+    { key: 'check' as const, label: '⑤ 検算（任意）' },
+  ];
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {q.published && (
+        <div style={{ fontSize: 12, color: '#92400e', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, padding: '8px 12px', lineHeight: 1.6 }}>
+          この問題は公開中です。問題文や正解を変えると、これ以降の回答の判定が変わります（すでにある回答の正誤は、そのままです）。
+        </div>
+      )}
+      <div style={{ fontSize: 12, color: '#6b7280' }}>
+        {q.phase === 'practice' ? '練習問題' : q.phase === 'pre' ? '事前テスト' : '事後テスト'}
+        {q.groups?.[0] && ` ／ グループ${q.groups[0]}`}{q.level && ` ／ ${q.level}`}
+        {hasSub && ' ／ 小問あり'}
+      </div>
+      <div>
+        <label style={labelStyle}>問題文（KaTeX使用可）</label>
+        <textarea value={body} onChange={e => setBody(e.target.value)} rows={5} style={{ ...inputStyle, resize: 'vertical' }} />
+        {body && (
+          <div style={{ marginTop: 8, padding: '8px 12px', background: '#f9fafb', borderRadius: 6, fontSize: 13 }}>
+            <div style={{ fontSize: 11, color: '#9ca3af', marginBottom: 4 }}>プレビュー</div>
+            <KaTeXRenderer content={body} />
+          </div>
+        )}
+      </div>
+
+      {hasSub ? (
+        <div>
+          <label style={{ ...labelStyle, marginBottom: 8 }}>小問の設定</label>
+          <SubQuestionEditor subs={subs} onChange={setSubs} />
+          <div style={{ fontSize: 11, color: '#6b7280', marginTop: 6 }}>回答がある小問は削除できません。</div>
+        </div>
+      ) : (
+        <>
+          <div>
+            <label style={labelStyle}>
+              {isPractice && answerMode === 'direct_text' ? '正解（任意：空欄なら回答の記録のみ）' : '正解（1行1パターン）'}
+            </label>
+            <textarea value={acceptedAnswers} onChange={e => setAcceptedAnswers(e.target.value)} rows={3} style={{ ...inputStyle, resize: 'vertical' }} />
+          </div>
+          <label style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontWeight: 500, color: '#374151' }}>
+            <input type="checkbox" checked={hasExplanation} onChange={e => setHasExplanation(e.target.checked)} />
+            解説を設定する
+          </label>
+          {hasExplanation && (
+            <div style={{ padding: 14, background: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {expRows.map(({ key, label }) => (
+                <div key={key}>
+                  <label style={{ ...labelStyle, fontSize: 11 }}>{label}</label>
+                  <textarea value={exp[key]} onChange={e => setExp(p => ({ ...p, [key]: e.target.value }))} rows={2} style={{ ...inputStyle, resize: 'vertical', fontSize: 12 }} />
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {isPractice && (
+        <div>
+          <label style={labelStyle}>解答の形式</label>
+          <select value={answerMode} onChange={e => setAnswerMode(e.target.value as 'direct_answer' | 'direct_text')} style={inputStyle}>
+            <option value="direct_answer">答えのみ（数式・数値を入力）</option>
+            <option value="direct_text">記述式（文章で説明を書く）</option>
+          </select>
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
+        {isPractice && (
+          <label style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+            <input type="checkbox" checked={allowComment} onChange={e => setAllowComment(e.target.checked)} /> 任意コメント欄を表示
+          </label>
+        )}
+        <label style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+          <input type="checkbox" checked={allowAttachment} onChange={e => setAllowAttachment(e.target.checked)} /> 添付ファイル許可
+        </label>
+        <label style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+          <input type="checkbox" checked={showFeedback} onChange={e => setShowFeedback(e.target.checked)} /> 正誤フィードバック表示
+        </label>
+      </div>
+      {error && <div style={{ color: '#dc2626', fontSize: 13 }}>{error}</div>}
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+        <button onClick={onClose} style={btnSecondary}>キャンセル</button>
+        <button onClick={handleSave} disabled={saving} style={{ ...btnPrimary, opacity: saving ? 0.6 : 1 }}>
+          {saving ? '保存中...' : '変更を保存'}
+        </button>
+      </div>
     </div>
   );
 }
@@ -459,6 +637,8 @@ export default function QuestionsTab({ contents }: QuestionsTabProps) {
   const [questions, setQuestions] = useState<Question[]>([]);
   const [loading, setLoading] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [publishError, setPublishError] = useState('');
+  const [editQ, setEditQ] = useState<Question | null>(null);
 
   // Modals
   const [showPracticeModal, setShowPracticeModal] = useState(false);
@@ -484,13 +664,19 @@ export default function QuestionsTab({ contents }: QuestionsTabProps) {
 
   useEffect(() => { loadQuestions(); }, [loadQuestions]);
 
-  async function handlePublish(phase: string, published: boolean) {
+  // phase を渡すと、その種別をまとめて切り替え。ids を渡すと、指定した問題だけ切り替え
+  async function handlePublish(target: { phase?: string; ids?: string[] }, published: boolean) {
     setPublishing(true);
-    await fetch('/api/admin/questions/publish', {
+    setPublishError('');
+    const res = await fetch('/api/admin/questions/publish', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contentId: selectedContentId, phase, published }),
+      body: JSON.stringify({ contentId: selectedContentId, ...target, published }),
     });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      setPublishError(d.error || '公開状態の切り替えに失敗しました');
+    }
     await loadQuestions();
     setPublishing(false);
   }
@@ -569,13 +755,14 @@ export default function QuestionsTab({ contents }: QuestionsTabProps) {
       {/* ── LIST SUB-TAB ── */}
       {subTab === 'list' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+          {publishError && <div style={{ color: '#dc2626', fontSize: 13 }}>{publishError}</div>}
 
           {/* PRACTICE section */}
           <section>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <h3 style={{ fontSize: 14, fontWeight: 700, color: '#111827', margin: 0 }}>練習問題</h3>
-                <PublishToggle published={practice.every(q => q.published) && practice.length > 0} loading={publishing} onToggle={p => handlePublish('practice', p)} />
+                <PublishToggle published={practice.every(q => q.published) && practice.length > 0} loading={publishing} onToggle={p => handlePublish({ phase: 'practice' }, p)} />
               </div>
               <button onClick={() => setShowPracticeModal(true)} style={{ ...btnPrimary, fontSize: 12, padding: '6px 12px' }}>＋ 追加</button>
             </div>
@@ -584,7 +771,7 @@ export default function QuestionsTab({ contents }: QuestionsTabProps) {
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {practice.map(q => (
-                  <QuestionRow key={q.id} q={q} onDelete={() => setDeleteId(q.id)} onLoadQuestions={loadQuestions} />
+                  <QuestionRow key={q.id} q={q} onDelete={() => setDeleteId(q.id)} onEdit={() => setEditQ(q)} onLoadQuestions={loadQuestions} />
                 ))}
               </div>
             )}
@@ -598,7 +785,9 @@ export default function QuestionsTab({ contents }: QuestionsTabProps) {
             loading={loading}
             publishing={publishing}
             allPublished={pre.every(q => q.published) && pre.length > 0}
-            onPublish={p => handlePublish('pre', p)}
+            onPublish={p => handlePublish({ phase: 'pre' }, p)}
+            onPublishSet={(ids, p) => handlePublish({ ids }, p)}
+            onEdit={q => setEditQ(q)}
             onAdd={setIndex => setShowTestModal({ phase: 'pre', setIndex })}
             onDelete={id => setDeleteId(id)}
             onLoadQuestions={loadQuestions}
@@ -612,7 +801,9 @@ export default function QuestionsTab({ contents }: QuestionsTabProps) {
             loading={loading}
             publishing={publishing}
             allPublished={post.every(q => q.published) && post.length > 0}
-            onPublish={p => handlePublish('post', p)}
+            onPublish={p => handlePublish({ phase: 'post' }, p)}
+            onPublishSet={(ids, p) => handlePublish({ ids }, p)}
+            onEdit={q => setEditQ(q)}
             onAdd={setIndex => setShowTestModal({ phase: 'post', setIndex })}
             onDelete={id => setDeleteId(id)}
             onLoadQuestions={loadQuestions}
@@ -709,6 +900,11 @@ export default function QuestionsTab({ contents }: QuestionsTabProps) {
           <TestSetForm contentId={selectedContentId} setIndex={showTestModal.setIndex} phase={showTestModal.phase} onSaved={loadQuestions} onClose={() => setShowTestModal(null)} />
         </Modal>
       )}
+      {editQ && (
+        <Modal title="問題を編集" onClose={() => setEditQ(null)} wide>
+          <EditQuestionForm key={editQ.id} q={editQ} onSaved={loadQuestions} onClose={() => setEditQ(null)} />
+        </Modal>
+      )}
       {deleteId && (
         <Modal title="削除の確認" onClose={() => setDeleteId(null)}>
           <p style={{ fontSize: 14, color: '#374151', marginBottom: 20 }}>この問題を削除しますか？回答データも含めて削除されます。</p>
@@ -743,7 +939,7 @@ function PublishToggle({ published, loading, onToggle }: { published: boolean; l
   );
 }
 
-function QuestionRow({ q, onDelete, onLoadQuestions }: { q: Question; onDelete: () => void; onLoadQuestions: () => void }) {
+function QuestionRow({ q, onDelete, onEdit, onLoadQuestions }: { q: Question; onDelete: () => void; onEdit: () => void; onLoadQuestions: () => void }) {
   const [toggling, setToggling] = useState(false);
 
   async function togglePublish() {
@@ -774,17 +970,20 @@ function QuestionRow({ q, onDelete, onLoadQuestions }: { q: Question; onDelete: 
         <button onClick={togglePublish} disabled={toggling} style={{ fontSize: 11, fontWeight: 600, padding: '3px 10px', borderRadius: 20, border: 'none', cursor: 'pointer', fontFamily: 'inherit', opacity: toggling ? 0.6 : 1, background: q.published ? '#dcfce7' : '#f3f4f6', color: q.published ? '#16a34a' : '#6b7280' }}>
           {q.published ? '公開中' : '未公開'}
         </button>
+        <button onClick={onEdit} style={{ fontSize: 12, color: '#378ADD', background: '#eff6ff', border: 'none', borderRadius: 6, padding: '4px 10px', cursor: 'pointer', fontFamily: 'inherit' }}>編集</button>
         <button onClick={onDelete} style={{ color: '#ef4444', background: 'none', border: 'none', cursor: 'pointer', fontSize: 16, lineHeight: 1 }}>🗑</button>
       </div>
     </div>
   );
 }
 
-function TestSection({ label, phase, groups, loading, publishing, allPublished, onPublish, onAdd, onDelete, onLoadQuestions }: {
+function TestSection({ label, phase, groups, loading, publishing, allPublished, onPublish, onPublishSet, onEdit, onAdd, onDelete, onLoadQuestions }: {
   label: string; phase: 'pre' | 'post';
   groups: [string, Question[]][];
   loading: boolean; publishing: boolean; allPublished: boolean;
   onPublish: (v: boolean) => void;
+  onPublishSet: (ids: string[], v: boolean) => void;
+  onEdit: (q: Question) => void;
   onAdd: (setIndex: number) => void;
   onDelete: (id: string) => void;
   onLoadQuestions: () => void;
@@ -806,7 +1005,10 @@ function TestSection({ label, phase, groups, loading, publishing, allPublished, 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {groups.map(([setKey, qs], si) => (
             <div key={setKey} style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 10, padding: 14 }}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: '#6b7280', marginBottom: 10 }}>セット {si + 1}</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+                <span style={{ fontSize: 12, fontWeight: 600, color: '#6b7280' }}>セット {si + 1}</span>
+                <PublishToggle published={qs.every(x => x.published)} loading={publishing} onToggle={p => onPublishSet(qs.map(x => x.id), p)} />
+              </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 {qs.sort((a, b) => (a.groups[0] ?? '').localeCompare(b.groups[0] ?? '')).map(q => (
                   <div key={q.id} style={{ flex: 1, background: GROUP_COLORS[q.groups[0]] ?? '#fff', border: `1px solid ${q.groups[0] ? '#e5e7eb' : '#e5e7eb'}`, borderRadius: 8, padding: '10px 12px' }}>
@@ -814,7 +1016,10 @@ function TestSection({ label, phase, groups, loading, publishing, allPublished, 
                       <div style={{ display: 'flex', gap: 6 }}>
                         {q.groups[0] && <span style={{ fontSize: 11, fontWeight: 700, color: GROUP_TEXT[q.groups[0]] }}>グループ{q.groups[0]}</span>}
                       </div>
-                      <button onClick={() => onDelete(q.id)} style={{ color: '#ef4444', background: 'none', border: 'none', cursor: 'pointer', fontSize: 14, lineHeight: 1, padding: 0 }}>🗑</button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <button onClick={() => onEdit(q)} style={{ fontSize: 11, color: '#378ADD', background: 'none', border: 'none', cursor: 'pointer', padding: 0, fontFamily: 'inherit' }}>編集</button>
+                        <button onClick={() => onDelete(q.id)} style={{ color: '#ef4444', background: 'none', border: 'none', cursor: 'pointer', fontSize: 14, lineHeight: 1, padding: 0 }}>🗑</button>
+                      </div>
                     </div>
                     <div style={{ fontSize: 12, color: '#374151', overflow: 'hidden', maxHeight: 60 }}>
                       <KaTeXRenderer content={q.body.slice(0, 80) + (q.body.length > 80 ? '…' : '')} />

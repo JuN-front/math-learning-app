@@ -86,6 +86,15 @@ export async function GET(request: NextRequest) {
       has_explanation: true, has_sub_questions: true,
       exp_understanding: true, exp_extraction: true, exp_equation: true, exp_answer: true, exp_check: true,
       created_at: true, updated_at: true,
+      sub_questions: {
+        orderBy: { order: 'asc' },
+        select: {
+          id: true, order: true, body: true,
+          accepted_answers: true, // 管理者のみ
+          has_explanation: true,
+          exp_understanding: true, exp_extraction: true, exp_equation: true, exp_answer: true, exp_check: true,
+        },
+      },
     },
   });
   return NextResponse.json({ questions });
