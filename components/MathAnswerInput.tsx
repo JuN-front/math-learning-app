@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
-import { HelpCircle, Sigma, Keyboard } from 'lucide-react';
+import { HelpCircle, Sigma, Keyboard, Eye, AlertTriangle } from 'lucide-react';
 import { latexToPlain, normalizeText, toLatexPreview, unwrapLatex, wrapLatex } from '@/lib/mathExpr';
 
 /**
@@ -46,10 +46,22 @@ const HINTS: { label: string; text: string }[] = [
   { label: '分数', text: '/ を使います。分子・分母が式のときは ( ) で囲みます（例：(x+1)/2）' },
   { label: '平方根', text: '√2 または sqrt(2)' },
   { label: '円周率', text: 'π または pi' },
+  { label: '添字', text: 'a_n または a_{n}（例：a_n=3n-2）。a_(n+1) のように ( ) も使えます' },
   { label: '掛け算', text: '2x のように省略できます（× や * も可）' },
   { label: '答えが複数', text: 'カンマで区切ります（例：x=1, x=3）' },
   { label: '言葉の答え', text: '「収束しない」などは、そのまま文字で入力します' },
   { label: '全角・半角', text: 'どちらでも大丈夫です' },
+];
+
+// KaTeX（LaTeX）風の書き方。「書き方」と「表示」を並べて見せる
+const TEX_HINTS: { label: string; code: string; tex: string }[] = [
+  { label: '分数', code: '\\frac{1}{2}', tex: '\\frac{1}{2}' },
+  { label: '累乗', code: 'x^{2}', tex: 'x^{2}' },
+  { label: '添字', code: 'a_{n}', tex: 'a_{n}' },
+  { label: '平方根', code: '\\sqrt{2}', tex: '\\sqrt{2}' },
+  { label: '掛け算', code: '3 \\times 2^{n-1}', tex: '3 \\times 2^{n-1}' },
+  { label: '掛け算（点）', code: '3 \\cdot 2', tex: '3 \\cdot 2' },
+  { label: '円周率', code: '\\pi', tex: '\\pi' },
 ];
 
 function renderTex(tex: string): string {
@@ -59,6 +71,8 @@ function renderTex(tex: string): string {
 /** 数式を入力しようとしているのに式として読めない行か（言葉の答えは除く） */
 function looksLikeBrokenMath(line: string): boolean {
   const n = normalizeText(line);
+  // 「a_n=」「2x+」のように、まだ入力の途中と思われる行は、読み取れない扱いにしない
+  if (/[+\-*/^=,_]$/.test(n)) return false;
   return /[0-9+\-*/^=()]/.test(n) && !/[\u3040-\u30ff\u3400-\u9fff]/.test(n);
 }
 
@@ -172,21 +186,39 @@ export default function MathAnswerInput({
         />
       )}
 
-      {/* プレビュー */}
-      {preview && previewLines.length > 0 && (
-        <div style={{ background: '#f9fafb', border: '0.5px solid #e5e7eb', borderRadius: 8, padding: '6px 10px', fontSize: 15 }}>
-          <div style={{ fontSize: 10, color: '#9ca3af', marginBottom: 2 }}>入力の読み取り結果（確認用）</div>
-          {previewLines.map((l, i) =>
-            l.ok ? (
-              <div key={i} dangerouslySetInnerHTML={{ __html: l.html }} />
-            ) : l.broken ? (
-              <div key={i} style={{ fontSize: 11, color: '#9ca3af' }}>
-                式として読み取れません（括弧の閉じ忘れなどはありませんか？ 言葉の答えならこのままで大丈夫です）
+      {/* プレビュー：システムがどう読み取ったか。目立つ見た目にして、提出前の確認を促す */}
+      {preview && previewLines.length > 0 && (() => {
+        const okLines = previewLines.filter(l => l.ok);
+        const brokenLines = previewLines.filter(l => !l.ok && l.broken);
+        if (okLines.length === 0 && brokenLines.length === 0) return null;
+        const hasBroken = brokenLines.length > 0;
+        return (
+          <div role="status" aria-live="polite" style={{
+            background: hasBroken ? '#fef2f2' : '#eff6ff',
+            border: `1.5px solid ${hasBroken ? '#f87171' : '#60a5fa'}`,
+            borderRadius: 10, padding: '10px 14px',
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: hasBroken ? '#b91c1c' : '#1d4ed8', marginBottom: 6 }}>
+              {hasBroken ? <AlertTriangle size={14} /> : <Eye size={14} />}
+              {hasBroken ? '式として読み取れない行があります' : 'あなたの答えは、こう読み取られます'}
+            </div>
+            {previewLines.map((l, i) =>
+              l.ok ? (
+                <div key={i} style={{ fontSize: 21, lineHeight: 1.6, color: '#0f172a', overflowX: 'auto' }} dangerouslySetInnerHTML={{ __html: l.html }} />
+              ) : l.broken ? (
+                <div key={i} style={{ fontSize: 13, color: '#b91c1c', lineHeight: 1.6 }}>
+                  読み取れない行があります。括弧の閉じ忘れなどはありませんか？（言葉で答える場合は、このままで大丈夫です）
+                </div>
+              ) : null,
+            )}
+            {!hasBroken && (
+              <div style={{ fontSize: 12, color: '#1e40af', marginTop: 6 }}>
+                書こうとした式と同じ見た目か、確認してから送信してください。
               </div>
-            ) : null,
-          )}
-        </div>
-      )}
+            )}
+          </div>
+        );
+      })()}
 
       {editorError && (
         <div style={{ fontSize: 11, color: '#dc2626' }}>数式エディタを読み込めませんでした。キーボードで入力してください。</div>
@@ -212,11 +244,40 @@ export default function MathAnswerInput({
       </div>
 
       {hint && !editor && showHint && (
-        <ul style={{ margin: 0, padding: '8px 12px 8px 26px', background: '#fffbeb', border: '0.5px solid #fde68a', borderRadius: 8, fontSize: 12, color: '#78350f', lineHeight: 1.7 }}>
-          {HINTS.map(h => (
-            <li key={h.label}><b>{h.label}</b>：{h.text}</li>
-          ))}
-        </ul>
+        <div style={{ background: '#fffbeb', border: '0.5px solid #fde68a', borderRadius: 8, padding: '8px 12px', fontSize: 12, color: '#78350f', lineHeight: 1.7 }}>
+          <ul style={{ margin: 0, paddingLeft: 16 }}>
+            {HINTS.map(h => (
+              <li key={h.label}><b>{h.label}</b>：{h.text}</li>
+            ))}
+          </ul>
+          <div style={{ marginTop: 8, paddingTop: 8, borderTop: '0.5px dashed #fcd34d' }}>
+            <div style={{ fontWeight: 700, marginBottom: 2 }}>（任意）KaTeX（LaTeX）の書き方でも入力できます</div>
+            <div style={{ fontSize: 11, color: '#92400e', marginBottom: 6 }}>
+              使い慣れている人向けです。普通の書き方と同じように判定されます。$ で囲んでも囲まなくても大丈夫です。
+            </div>
+            <table style={{ borderCollapse: 'collapse', fontSize: 12 }}>
+              <thead>
+                <tr style={{ color: '#92400e', textAlign: 'left' }}>
+                  <th style={{ padding: '2px 10px 2px 0', fontWeight: 600 }}>内容</th>
+                  <th style={{ padding: '2px 10px', fontWeight: 600 }}>入力する文字</th>
+                  <th style={{ padding: '2px 0 2px 10px', fontWeight: 600 }}>表示</th>
+                </tr>
+              </thead>
+              <tbody>
+                {TEX_HINTS.map(h => (
+                  <tr key={h.label}>
+                    <td style={{ padding: '2px 10px 2px 0' }}>{h.label}</td>
+                    <td style={{ padding: '2px 10px' }}><code style={{ background: '#fef3c7', padding: '1px 6px', borderRadius: 4 }}>{h.code}</code></td>
+                    <td style={{ padding: '2px 0 2px 10px', fontSize: 15 }} dangerouslySetInnerHTML={{ __html: renderTex(h.tex) }} />
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div style={{ fontSize: 11, color: '#92400e', marginTop: 6 }}>
+              例：<code style={{ background: '#fef3c7', padding: '1px 6px', borderRadius: 4 }}>a_{'{n}'} = 3 \times 2^{'{n-1}'}</code>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

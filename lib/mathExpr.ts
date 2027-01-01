@@ -59,12 +59,19 @@ function expandSuperscripts(s: string): string {
   return s.replace(SUP_RE, m => '^(' + [...m].map(c => SUP_MAP[c] ?? '').join('') + ')');
 }
 
+/** $...$ の囲み、\text{言葉} の囲みを外す（言葉の答えを LaTeX 風に書いた場合の対策）。\( \) は数式エディタの印なので残す */
+function stripLatexWrappers(s: string): string {
+  return s
+    .replace(/\$/g, '')
+    .replace(/\\(?:text|textrm|textbf|mathrm|mbox)\s*\{([^{}]*)\}/g, '$1');
+}
+
 /**
  * 文字列としての比較用の正規化。
  * 全角半角の統一(NFKC)・各種マイナスや掛け算記号の統一・空白除去・小文字化。
  */
 export function normalizeText(s: string): string {
-  return expandSuperscripts(s)
+  return expandSuperscripts(stripLatexWrappers(s))
     .normalize('NFKC')
     .replace(/[−﹣‐‑–—]/g, '-')
     .replace(/[×⋅·∙]/g, '*')
@@ -151,7 +158,11 @@ export function latexToText(src: string, depth = 0): string {
       out += `^(${latexToText(a[0], depth + 1)})`;
       i = a[1];
     } else if (c === '_') {
-      return UNSUPPORTED; // 添字は未対応
+      // 添字：a_n, a_{n+1}。トークナイザが「1つの変数」として読む
+      const a = readArg(s, i + 1);
+      if (!a) return UNSUPPORTED;
+      out += `_(${latexToText(a[0], depth + 1)})`;
+      i = a[1];
     } else if (c === '{') {
       out += '('; i++;
     } else if (c === '}') {
@@ -166,6 +177,12 @@ export function latexToText(src: string, depth = 0): string {
       else if (cmd === 'pi') out += 'pi';
       else if (['sin', 'cos', 'tan', 'exp', 'log'].includes(cmd)) out += cmd;
       else if (cmd === 'ln') out += 'log';
+      else if (['text', 'textrm', 'textbf', 'mathrm', 'mbox', 'operatorname'].includes(cmd)) {
+        const a = readArg(s, i);
+        if (!a) return UNSUPPORTED;
+        out += a[0];
+        i = a[1];
+      }
       else return UNSUPPORTED; // \placeholder（未入力の枠）や \alpha などは読み取らない
     } else {
       out += c; i++;
@@ -229,7 +246,7 @@ export function unwrapLatex(value: string): string {
 
 // ─── 前処理（表記ゆれの吸収） ────────────────────────────────────────────────
 function preprocess(raw: string): string {
-  let s = raw;
+  let s = raw.replace(/\$/g, '');
   if (s.includes('\\')) s = latexToText(s);
   s = expandSuperscripts(s).normalize('NFKC');
   return s
@@ -265,6 +282,24 @@ function splitLetters(run: string): Tok[] | null {
   return out;
 }
 
+/**
+ * 添字を読む。(…) で囲まれていればその中身（英数字と + - のみ）、
+ * そうでなければ数字の連続か、英字1文字。戻り値は [変数名に付ける添字, 次の位置]
+ */
+function readSubscript(s: string, j: number): [string, number] | null {
+  if (s[j] === '(') {
+    const k = s.indexOf(')', j);
+    if (k < 0) return null;
+    const inner = s.slice(j + 1, k);
+    if (!/^[a-z0-9+\-]{1,12}$/.test(inner)) return null;
+    return [/^[a-z0-9]+$/.test(inner) ? inner : `(${inner})`, k + 1];
+  }
+  const num = /^\d+/.exec(s.slice(j));
+  if (num) return [num[0], j + num[0].length];
+  if (/[a-z]/.test(s[j] ?? '')) return [s[j], j + 1];
+  return null;
+}
+
 function tokenize(s: string): Tok[] | null {
   const raw: Tok[] = [];
   let i = 0;
@@ -281,8 +316,17 @@ function tokenize(s: string): Tok[] | null {
     if (letters) {
       const parts = splitLetters(letters[0]);
       if (!parts) return null;
-      raw.push(...parts);
       i += letters[0].length;
+      if (s[i] === '_') {
+        // 添字つきの変数（a_n, a_1, a_(n+1)）。直前の1文字だけが対象
+        const last = parts[parts.length - 1];
+        if (!last || last.t !== 'id') return null;
+        const sub = readSubscript(s, i + 1);
+        if (!sub) return null;
+        parts[parts.length - 1] = { t: 'id', s: `${last.s}_${sub[0]}` };
+        i = sub[1];
+      }
+      raw.push(...parts);
       continue;
     }
     if ('+-*/^'.includes(c)) raw.push({ t: 'op', s: c as '+' | '-' | '*' | '/' | '^' });
@@ -632,7 +676,10 @@ function wrap(n: Node, minPrec: number): string {
 function toLatex(n: Node): string {
   switch (n.k) {
     case 'num': return n.s;
-    case 'var': return n.n;
+    case 'var': {
+      const m = /^([a-z])_(.+)$/.exec(n.n);
+      return m ? `${m[1]}_{${m[2].replace(/^\((.*)\)$/, '$1')}}` : n.n;
+    }
     case 'const': return n.n === 'pi' ? '\\pi ' : 'e'; // 後ろの文字とくっつかないよう空白を付ける
     case 'neg': return `-${wrap(n.a, 2.5)}`;
     case 'pow': return `${wrap(n.a, 5)}^{${toLatex(n.b)}}`;
